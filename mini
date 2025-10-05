@@ -1,0 +1,455 @@
+import React, { useMemo, useState } from "react";
+
+// ✅ เว็บขายเสื้อผ้าแบบหน้าเดียว (React + Tailwind)
+// ฟีเจอร์หลัก:
+// - แคตตาล็อกสินค้า + ค้นหา + กรองไซซ์/หมวดหมู่ + จัดเรียงราคา
+// - เลือกไซซ์ก่อนใส่ตะกร้า (S/M/L/XL)
+// - ตะกร้าสินค้าแบบ Drawer (รวมยอด/แก้จำนวน/ลบรายการ)
+// - Responsive สวยสะอาด โทนมินิมอล
+// - ข้อมูลสินค้าเป็น mock data สามารถแก้ไข/เพิ่มได้ง่าย
+
+// ──────────────────────────────────────────────────────────────
+// ข้อมูลสินค้าเริ่มต้น (แก้/เพิ่มได้ตามต้องการ)
+const INITIAL_PRODUCTS = [
+  {
+    id: "tee-basic-white",
+    name: "เสื้อยืด Basic สีขาว",
+    price: 259,
+    category: "เสื้อยืด",
+    colors: ["ขาว"],
+    sizes: ["S", "M", "L", "XL"],
+    img: "https://images.unsplash.com/photo-1520975922215-230f5f4990f9?q=80&w=1200&auto=format&fit=crop",
+    badge: "ขายดี",
+  },
+  {
+    id: "tee-oversize-black",
+    name: "เสื้อยืด Oversize สีดำ",
+    price: 299,
+    category: "เสื้อยืด",
+    colors: ["ดำ"],
+    sizes: ["M", "L", "XL"],
+    img: "https://images.unsplash.com/photo-1520974735194-85d8bb6b4c03?q=80&w=1200&auto=format&fit=crop",
+    badge: "ใหม่",
+  },
+  {
+    id: "shirt-oxford-blue",
+    name: "เชิ้ต Oxford ฟ้า",
+    price: 499,
+    category: "เสื้อเชิ้ต",
+    colors: ["ฟ้า"],
+    sizes: ["S", "M", "L"],
+    img: "https://images.unsplash.com/photo-1592878904946-b3cd5f6e0b7b?q=80&w=1200&auto=format&fit=crop",
+  },
+  {
+    id: "pant-chino-khaki",
+    name: "กางเกงชิโน่ สีคากี",
+    price: 590,
+    category: "กางเกง",
+    colors: ["คากี"],
+    sizes: ["S", "M", "L", "XL"],
+    img: "https://images.unsplash.com/photo-1612423284934-2850da6f4f5a?q=80&w=1200&auto=format&fit=crop",
+  },
+  {
+    id: "hoodie-grey",
+    name: "ฮู้ดดี้ สีเทา",
+    price: 790,
+    category: "เสื้อกันหนาว",
+    colors: ["เทา"],
+    sizes: ["M", "L", "XL"],
+    img: "https://images.unsplash.com/photo-1503342217505-b0a15cf70489?q=80&w=1200&auto=format&fit=crop",
+  },
+  {
+    id: "tee-graphic",
+    name: "เสื้อยืด Graphic",
+    price: 349,
+    category: "เสื้อยืด",
+    colors: ["ขาว", "ดำ"],
+    sizes: ["S", "M", "L"],
+    img: "https://images.unsplash.com/photo-1490481651871-ab68de25d43d?q=80&w=1200&auto=format&fit=crop",
+    badge: "ลดราคา",
+  },
+];
+
+const CATEGORIES = ["ทั้งหมด", "เสื้อยืด", "เสื้อเชิ้ต", "กางเกง", "เสื้อกันหนาว"] as const;
+const SIZES = ["S", "M", "L", "XL"] as const;
+
+type Size = typeof SIZES[number];
+
+type Product = {
+  id: string;
+  name: string;
+  price: number;
+  category: (typeof CATEGORIES)[number] | string;
+  colors: string[];
+  sizes: Size[];
+  img: string;
+  badge?: string;
+};
+
+type CartLine = {
+  id: string; // unique line id (productId+size)
+  productId: string;
+  name: string;
+  price: number;
+  size: Size;
+  qty: number;
+  img: string;
+};
+
+function classNames(...xs: (string | boolean | undefined | null)[]) {
+  return xs.filter(Boolean).join(" ");
+}
+
+function currencyTHB(n: number) {
+  return new Intl.NumberFormat("th-TH", { style: "currency", currency: "THB", maximumFractionDigits: 0 }).format(n);
+}
+
+export default function ClothingStoreApp() {
+  const [products] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<(typeof CATEGORIES)[number]("ทั้งหมด");
+  const [sizeFilter, setSizeFilter] = useState<Size | "ทั้งหมด">("ทั้งหมด");
+  const [sort, setSort] = useState<"relevant" | "price-asc" | "price-desc">("relevant");
+  const [selectedSizes, setSelectedSizes] = useState<Record<string, Size | null>>({}); // productId -> size
+  const [cartOpen, setCartOpen] = useState(false);
+  const [cart, setCart] = useState<CartLine[]>([]);
+
+  const filtered = useMemo(() => {
+    let list = products.filter((p) => {
+      const matchQuery = p.name.toLowerCase().includes(query.toLowerCase());
+      const matchCat = category === "ทั้งหมด" ? true : p.category === category;
+      const matchSize = sizeFilter === "ทั้งหมด" ? true : p.sizes.includes(sizeFilter as Size);
+      return matchQuery && matchCat && matchSize;
+    });
+    if (sort === "price-asc") list = [...list].sort((a, b) => a.price - b.price);
+    if (sort === "price-desc") list = [...list].sort((a, b) => b.price - a.price);
+    return list;
+  }, [products, query, category, sizeFilter, sort]);
+
+  const totalQty = cart.reduce((s, l) => s + l.qty, 0);
+  const totalPrice = cart.reduce((s, l) => s + l.qty * l.price, 0);
+
+  function chooseSize(productId: string, sz: Size) {
+    setSelectedSizes((prev) => ({ ...prev, [productId]: sz }));
+  }
+
+  function addToCart(p: Product) {
+    const size = selectedSizes[p.id] ?? p.sizes[0]; // ถ้ายังไม่เลือก ใช้ไซซ์แรก
+    const lineId = `${p.id}:${size}`;
+    setCart((prev) => {
+      const exist = prev.find((l) => l.id === lineId);
+      if (exist) {
+        return prev.map((l) => (l.id === lineId ? { ...l, qty: Math.min(l.qty + 1, 99) } : l));
+      }
+      return [
+        ...prev,
+        { id: lineId, productId: p.id, name: p.name, price: p.price, size, qty: 1, img: p.img },
+      ];
+    });
+  }
+
+  function updateQty(lineId: string, delta: number) {
+    setCart((prev) =>
+      prev
+        .map((l) => (l.id === lineId ? { ...l, qty: Math.min(99, Math.max(1, l.qty + delta)) } : l))
+        .filter((l) => l.qty > 0)
+    );
+  }
+
+  function removeLine(lineId: string) {
+    setCart((prev) => prev.filter((l) => l.id !== lineId));
+  }
+
+  function checkout() {
+    // ตรงนี้ต่อยอดเป็นการเชื่อมเกตเวย์ชำระเงิน/บันทึกออเดอร์ได้
+    alert(
+      `ขอบคุณสำหรับการสั่งซื้อ!\nจำนวนรายการ: ${totalQty}\nรวมทั้งสิ้น: ${currencyTHB(totalPrice)}\n\n(เดโม: ต่อระบบชำระเงินจริงภายหลัง)`
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-neutral-50 text-neutral-900">
+      {/* Header */}
+      <header className="sticky top-0 z-30 backdrop-blur supports-[backdrop-filter]:bg-white/70 bg-white/90 border-b">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-3 flex items-center gap-3">
+          <div className="flex-1 flex items-center gap-3">
+            <span className="text-xl sm:text-2xl font-extrabold tracking-tight">Fimmie Apparel</span>
+            <span className="hidden sm:inline-block text-xs px-2 py-1 rounded-full bg-black text-white">Beta</span>
+          </div>
+
+          {/* Search */}
+          <div className="hidden md:flex items-center gap-2 flex-[2]">
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="ค้นหาสินค้า..."
+              className="w-full rounded-2xl border px-4 py-2 outline-none focus:ring-2 focus:ring-neutral-800"
+            />
+          </div>
+
+          {/* Cart button */}
+          <button
+            onClick={() => setCartOpen(true)}
+            className="relative rounded-2xl px-4 py-2 border hover:shadow-sm active:scale-[0.99] transition"
+          >
+            ตะกร้า
+            {totalQty > 0 && (
+              <span className="absolute -top-2 -right-2 text-xs px-2 py-0.5 rounded-full bg-neutral-900 text-white">
+                {totalQty}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Filters row */}
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Category */}
+            <div className="flex items-center gap-1 overflow-x-auto">
+              {CATEGORIES.map((c) => (
+                <button
+                  key={c}
+                  onClick={() => setCategory(c)}
+                  className={classNames(
+                    "px-3 py-1.5 rounded-2xl border text-sm",
+                    category === c ? "bg-neutral-900 text-white" : "bg-white hover:bg-neutral-100"
+                  )}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+
+            {/* Size filter */}
+            <div className="ml-auto flex items-center gap-1">
+              <span className="text-sm text-neutral-500 mr-1">ไซซ์</span>
+              <button
+                onClick={() => setSizeFilter("ทั้งหมด")}
+                className={classNames(
+                  "px-3 py-1.5 rounded-2xl border text-sm",
+                  sizeFilter === "ทั้งหมด" ? "bg-neutral-900 text-white" : "bg-white hover:bg-neutral-100"
+                )}
+              >
+                ทั้งหมด
+              </button>
+              {SIZES.map((s) => (
+                <button
+                  key={s}
+                  onClick={() => setSizeFilter(s)}
+                  className={classNames(
+                    "px-3 py-1.5 rounded-2xl border text-sm",
+                    sizeFilter === s ? "bg-neutral-900 text-white" : "bg-white hover:bg-neutral-100"
+                  )}
+                >
+                  {s}
+                </button>
+              ))}
+
+              {/* Sort */}
+              <select
+                value={sort}
+                onChange={(e) => setSort(e.target.value as any)}
+                className="ml-3 px-3 py-1.5 rounded-2xl border text-sm bg-white"
+                title="เรียงตาม"
+              >
+                <option value="relevant">แนะนำ</option>
+                <option value="price-asc">ราคาต่ำ→สูง</option>
+                <option value="price-desc">ราคาสูง→ต่ำ</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile search */}
+      <div className="md:hidden px-4 pt-3">
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="ค้นหาสินค้า..."
+          className="w-full rounded-2xl border px-4 py-2 outline-none focus:ring-2 focus:ring-neutral-800"
+        />
+      </div>
+
+      {/* Hero banner */}
+      <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 mt-6">
+        <div className="relative overflow-hidden rounded-3xl border shadow-sm">
+          <div className="aspect-[21/7] bg-[url('https://images.unsplash.com/photo-1511285560929-80b456fea0bc?q=80&w=1600&auto=format&fit=crop')] bg-cover bg-center" />
+          <div className="absolute inset-0 bg-gradient-to-r from-black/50 to-transparent" />
+          <div className="absolute left-6 top-1/2 -translate-y-1/2 text-white">
+            <h1 className="text-2xl sm:text-4xl font-extrabold drop-shadow">New Arrivals</h1>
+            <p className="text-sm sm:text-base opacity-90 mt-1">เสื้อยืด / กางเกง / ฮู้ดดี้ สไตล์มินิมอล</p>
+            <a href="#catalog" className="inline-block mt-3 px-4 py-2 rounded-2xl bg-white text-neutral-900 font-medium">
+              ช้อปเลย
+            </a>
+          </div>
+        </div>
+      </section>
+
+      {/* Catalog */}
+      <main id="catalog" className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
+        {filtered.length === 0 ? (
+          <div className="text-center py-20 text-neutral-500">ไม่พบสินค้าที่ค้นหา</div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+            {filtered.map((p) => (
+              <article key={p.id} className="group overflow-hidden rounded-3xl border bg-white hover:shadow-md transition">
+                <div className="relative">
+                  <img
+                    src={p.img}
+                    alt={p.name}
+                    className="aspect-square w-full object-cover group-hover:scale-[1.02] transition"
+                    loading="lazy"
+                  />
+                  {p.badge && (
+                    <span className="absolute left-3 top-3 text-xs px-2 py-1 rounded-full bg-white/90 border backdrop-blur">
+                      {p.badge}
+                    </span>
+                  )}
+                </div>
+                <div className="p-4">
+                  <h3 className="font-semibold line-clamp-1">{p.name}</h3>
+                  <div className="text-neutral-500 text-sm mt-0.5">{p.category}</div>
+                  <div className="mt-2 font-bold">{currencyTHB(p.price)}</div>
+
+                  {/* Size picker */}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {p.sizes.map((s) => {
+                      const chosen = selectedSizes[p.id] ?? p.sizes[0];
+                      const active = chosen === s;
+                      return (
+                        <button
+                          key={s}
+                          onClick={() => chooseSize(p.id, s)}
+                          className={classNames(
+                            "px-3 py-1.5 rounded-xl border text-sm",
+                            active ? "bg-neutral-900 text-white" : "bg-white hover:bg-neutral-100"
+                          )}
+                          title={`เลือกไซซ์ ${s}`}
+                        >
+                          {s}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-4 flex items-center gap-3">
+                    <button
+                      onClick={() => {
+                        addToCart(p);
+                        setCartOpen(true);
+                      }}
+                      className="flex-1 rounded-2xl px-4 py-2 bg-neutral-900 text-white font-medium hover:opacity-95 active:scale-[0.99]"
+                    >
+                      ใส่ตะกร้า
+                    </button>
+                    <button
+                      onClick={() => addToCart(p)}
+                      className="rounded-2xl px-4 py-2 border hover:bg-neutral-50"
+                      title="ใส่ตะกร้าแบบเร็ว"
+                    >+
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </main>
+
+      {/* Footer */}
+      <footer className="border-t py-10 text-sm text-neutral-500">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 grid md:grid-cols-3 gap-6">
+          <div>
+            <div className="font-semibold text-neutral-900">Fimmie Apparel</div>
+            <p className="mt-1">เสื้อผ้าสไตล์มินิมอล ใส่สบายทุกวัน</p>
+          </div>
+          <div>
+            <div className="font-semibold text-neutral-900">ช่วยเหลือ</div>
+            <ul className="mt-1 space-y-1">
+              <li>วิธีสั่งซื้อ & ชำระเงิน</li>
+              <li>นโยบายการคืนสินค้า</li>
+              <li>ติดต่อเรา: Line / IG / FB</li>
+            </ul>
+          </div>
+          <div>
+            <div className="font-semibold text-neutral-900">ข่าวสาร</div>
+            <p className="mt-1">สมัครรับอัปเดตสินค้าใหม่และโปรพิเศษ</p>
+            <div className="mt-2 flex gap-2">
+              <input className="flex-1 rounded-xl border px-3 py-2" placeholder="อีเมลของคุณ" />
+              <button className="rounded-xl px-4 py-2 bg-neutral-900 text-white">สมัคร</button>
+            </div>
+          </div>
+        </div>
+        <div className="mt-8 text-center">© {new Date().getFullYear()} Fimmie Apparel</div>
+      </footer>
+
+      {/* Cart Drawer */}
+      <div
+        className={classNames(
+          "fixed inset-0 z-40 transition",
+          cartOpen ? "pointer-events-auto" : "pointer-events-none"
+        )}
+        aria-hidden={!cartOpen}
+      >
+        {/* Overlay */}
+        <div
+          onClick={() => setCartOpen(false)}
+          className={classNames(
+            "absolute inset-0 bg-black/30 transition-opacity",
+            cartOpen ? "opacity-100" : "opacity-0"
+          )}
+        />
+        {/* Panel */}
+        <aside
+          className={classNames(
+            "absolute right-0 top-0 h-full w-full sm:w-[420px] bg-white border-l shadow-2xl flex flex-col",
+            "transition-transform", 
+            cartOpen ? "translate-x-0" : "translate-x-full"
+          )}
+          role="dialog"
+          aria-label="ตะกร้าสินค้า"
+        >
+          <div className="p-4 border-b flex items-center justify-between">
+            <div className="font-semibold">ตะกร้าสินค้า ({totalQty})</div>
+            <button onClick={() => setCartOpen(false)} className="rounded-xl border px-3 py-1.5">ปิด</button>
+          </div>
+          <div className="flex-1 overflow-auto p-4 space-y-3">
+            {cart.length === 0 ? (
+              <div className="text-neutral-500 text-center py-20">ยังไม่มีสินค้าในตะกร้า</div>
+            ) : (
+              cart.map((l) => (
+                <div key={l.id} className="flex gap-3 border rounded-2xl p-3">
+                  <img src={l.img} alt="" className="size-20 rounded-xl object-cover" />
+                  <div className="flex-1 min-w-0">
+                    <div className="font-medium line-clamp-1">{l.name}</div>
+                    <div className="text-sm text-neutral-500">ไซซ์ {l.size}</div>
+                    <div className="font-semibold mt-1">{currencyTHB(l.price)}</div>
+                    <div className="mt-2 flex items-center gap-2">
+                      <button onClick={() => updateQty(l.id, -1)} className="rounded-lg border px-2 py-1">-</button>
+                      <span className="w-8 text-center">{l.qty}</span>
+                      <button onClick={() => updateQty(l.id, 1)} className="rounded-lg border px-2 py-1">+</button>
+                      <button onClick={() => removeLine(l.id)} className="ml-auto text-sm text-red-600 hover:underline">ลบ</button>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          <div className="p-4 border-t space-y-2">
+            <div className="flex justify-between text-sm text-neutral-600">
+              <span>ยอดรวม</span>
+              <span>{currencyTHB(totalPrice)}</span>
+            </div>
+            <button
+              onClick={checkout}
+              className="w-full rounded-2xl bg-neutral-900 text-white py-3 font-medium hover:opacity-95 active:scale-[0.99]"
+            >
+              ดำเนินการชำระเงิน
+            </button>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
